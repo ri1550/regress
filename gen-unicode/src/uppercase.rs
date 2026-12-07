@@ -1,16 +1,47 @@
+use std::collections::HashMap;
+
 use crate::{DeltaBlock, FoldPair, GenUnicode};
 
 impl GenUnicode {
+    /// Generate the table used by `Canonicalize` in non-Unicode mode.
+    ///
+    /// Per https://tc39.es/ecma262/#sec-runtime-semantics-canonicalize-ch, a code
+    /// unit maps to its full uppercase (`toUppercase`) only when that is a single
+    /// code unit, and a non-ASCII code unit never maps to an ASCII one. So `ß`
+    /// (uppercase `SS`), `ᾀ` (uppercase `ἈΙ`), `ſ` (uppercase `S`) and `ı`
+    /// (uppercase `I`) map to themselves, and code points outside the BMP, which
+    /// are two code units, are never mapped.
     pub(crate) fn generate_uppercase(&mut self) {
         let mut fold_pairs = Vec::new();
 
+        let full_uppercase: HashMap<u32, Vec<u32>> = self
+            .special_case_mappings
+            .iter()
+            .filter(|m| m.conditions.is_empty())
+            .map(|m| {
+                (
+                    m.codepoint.value(),
+                    m.uppercase.iter().map(|c| c.value()).collect(),
+                )
+            })
+            .collect();
+
         for data in &self.data {
-            let Some(uppercase) = data.simple_uppercase_mapping else {
-                continue;
+            let orig = data.codepoint.value();
+            let upper = match full_uppercase.get(&orig) {
+                Some(full) if full.len() == 1 => full[0],
+                Some(_) => continue,
+                None => match data.simple_uppercase_mapping {
+                    Some(upper) => upper.value(),
+                    None => continue,
+                },
             };
+            if upper == orig || orig > 0xFFFF || upper > 0xFFFF || (orig >= 128 && upper < 128) {
+                continue;
+            }
             fold_pairs.push(FoldPair {
-                orig: data.codepoint.value(),
-                folded: uppercase.value(),
+                orig,
+                folded: upper,
             });
         }
 

@@ -349,6 +349,46 @@ pub fn add_icase_code_points(mut input: CodePointSet) -> CodePointSet {
     input
 }
 
+/// The code points that a character class matches under `i` in non-Unicode
+/// mode ([spec]): every code point whose `Canonicalize` equals the
+/// `Canonicalize` of a member of \p input. Here `Canonicalize` is
+/// `TO_UPPERCASE`, not the Unicode case folding that `add_icase_code_points`
+/// uses.
+///
+/// [spec]: https://tc39.es/ecma262/#sec-compiletocharset
+pub(crate) fn add_icase_code_points_legacy(input: CodePointSet) -> CodePointSet {
+    let mappings = || {
+        TO_UPPERCASE.iter().flat_map(|tr| {
+            tr.transformed_from()
+                .codepoints()
+                .map(move |cp| (cp, tr.apply(cp)))
+                .filter(|&(cp, upper)| cp != upper)
+        })
+    };
+    // The code points that canonicalize to another, and the canonicalized
+    // members of the input.
+    let mut mapped = CodePointSet::new();
+    let mut canonical = CodePointSet::new();
+    for (cp, upper) in mappings() {
+        mapped.add_one(cp);
+        if input.contains(cp) {
+            canonical.add_one(upper);
+        }
+    }
+    let mut unmapped = input;
+    unmapped.remove(mapped.intervals());
+    canonical.add_set(unmapped);
+    // Every code point whose canonicalization is among them.
+    let mut result = canonical.clone();
+    result.remove(mapped.intervals());
+    for (cp, upper) in mappings() {
+        if canonical.contains(upper) {
+            result.add_one(cp);
+        }
+    }
+    result
+}
+
 pub(crate) enum PropertyEscapeKind {
     CharacterClass(&'static [Interval]),
     StringSet(&'static [&'static [u32]]),
